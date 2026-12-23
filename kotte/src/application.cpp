@@ -14,17 +14,22 @@ namespace kotte
         int width,
         int height,
         std::string_view title,
-        std::uint64_t seed,
+        const Config& config,
         int target_fps)
         : window_{ width, height, title, target_fps }
+        , input_{ config}
         , camera_{ window_.size() }
-        , random_{ seed }
-        , map_{ make_room(gameplay_room_width_, gameplay_room_height_, random_) }
+        , random_{ static_cast<std::uint64_t>(config.seed) }
+        , map_{ make_room(
+            static_cast<int>(config.tile_map_width),
+            static_cast<int>(config.tile_map_height),
+            random_) }
         , spatial_grid_{ {
             static_cast<float>(map_.width() * tile_size_),
             static_cast<float>(map_.height() * tile_size_) }, spatial_cell_size_ }
-            , seed_{ seed }
+        , config_{ config }
     {
+        initialize_input();
         populate_entities();
         initialize_enemies();
     }
@@ -75,42 +80,19 @@ namespace kotte
 
     void Application::collect_frame_actions() noexcept
     {
-        if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_Q))
+        if (input_.pressed(Action::quit))
         {
             request_exit();
         }
-        frame_actions_.restart_round = IsKeyPressed(KEY_R);
-        frame_actions_.select_gameplay_config = IsKeyPressed(KEY_ONE);
-        frame_actions_.select_stress_config = IsKeyPressed(KEY_TWO);
+
         if (round_state_ != RoundState::playing)
         {
             return;
         }
-        frame_actions_.place_bomb = IsKeyPressed(KEY_SPACE);
 
-        Vector2& movement_direction = frame_actions_.player_movement_direction;
-        if (IsKeyDown(KEY_LEFT) || IsKeyDown(KEY_A))
-        {
-            movement_direction.x -= 1.0f;
-        }
-        if (IsKeyDown(KEY_RIGHT) || IsKeyDown(KEY_D))
-        {
-            movement_direction.x += 1.0f;
-        }
-        if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
-        {
-            movement_direction.y -= 1.0f;
-        }
-        if (IsKeyDown(KEY_DOWN) || IsKeyDown(KEY_S))
-        {
-            movement_direction.y += 1.0f;
-        }
+        frame_actions_.place_bomb = input_.pressed(Action::place_bomb);
+        frame_actions_.player_movement_direction = input_.get(Direction::move);
 
-        // Normalize intent before simulation so bindings cannot change movement speed.
-        if (movement_direction.x != 0.0f || movement_direction.y != 0.0f)
-        {
-            movement_direction = Vector2Normalize(movement_direction);
-        }
     }
 
     void Application::update_gameplay(float delta_time)
@@ -1070,14 +1052,22 @@ namespace kotte
             collision_diagnostics_.contacts);
         DrawText(diagnostics.c_str(), 10, 106, 20, RAYWHITE);
 
-        diagnostics = std::format("seed: {}", seed_);
+        diagnostics = std::format("seed: {}", config_.seed);
         DrawText(diagnostics.c_str(), 10, window_.height() - 78, 20, RAYWHITE);
 
         diagnostics = std::format(
             "world: {} x {} tiles | {} total", map_.width(), map_.height(), map_.tile_count());
         DrawText(diagnostics.c_str(), 10, window_.height() - 54, 20, RAYWHITE);
 
-        DrawText("move: WASD/arrows | bomb: Space | quit: Q/Escape", 10, window_.height() - 30, 20, LIGHTGRAY);
+        diagnostics = std::format(
+            "move: {}/{}/{}/{} | bomb: {} | quit: {}",
+            config_.input.move_up,
+            config_.input.move_down,
+            config_.input.move_left,
+            config_.input.move_right,
+            config_.input.place_bomb,
+            config_.input.quit);
+        DrawText(diagnostics.c_str(), 10, window_.height() - 30, 20, LIGHTGRAY);
 
         const char* state_text = round_state_ == RoundState::playing ? "PLAYING"
             : (round_state_ == RoundState::won ? "WON" : "LOST");
@@ -1095,11 +1085,16 @@ namespace kotte
 
     void Application::restart_round()
     {
-        const int room_width = stress_mode_ ? stress_room_width_ : gameplay_room_width_;
-        const int room_height = stress_mode_ ? stress_room_height_ : gameplay_room_height_;
+        const int width = stress_mode_
+            ? stress_room_width_
+            : static_cast<int>(config_.tile_map_width);
+        const int height = stress_mode_
+            ? stress_room_height_
+            : static_cast<int>(config_.tile_map_height);
 
-        random_ = Random{ seed_ };
-        map_ = make_room(room_width, room_height, random_);
+        random_ = Random{ static_cast<std::uint64_t>(config_.seed) };
+        map_ = make_room(width, height, random_);
+
         entities_ = EntityStore{};
         enemy_handles_.clear();
         active_bomb_handles_.clear();
@@ -1461,6 +1456,23 @@ namespace kotte
     float Application::entity_roundness(EntityKind kind) noexcept
     {
         return kind == EntityKind::crate ? 0.15f : 0.8f;
+    }
+
+  
+    void Application::initialize_input()
+    {
+        input_.bind(Action::quit, { KEY_ESCAPE, KEY_Q });
+        input_.bind(
+            Direction::move,
+            { KEY_W, KEY_UP },
+            { KEY_S, KEY_DOWN },
+            { KEY_A, KEY_LEFT },
+            { KEY_D, KEY_RIGHT }
+        );
+        // TODO: once move_up, move_down, move_left, move_right and quit are
+        // read from config.input the same way Input's constructor already
+        // reads place_bomb, these two bind() calls can move into Input's
+        // constructor too and disappear from here.
     }
 
     void Application::request_exit() noexcept
