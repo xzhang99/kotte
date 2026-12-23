@@ -1461,18 +1461,7 @@ namespace kotte
   
     void Application::initialize_input()
     {
-        input_.bind(Action::quit, { KEY_ESCAPE, KEY_Q });
-        input_.bind(
-            Direction::move,
-            { KEY_W, KEY_UP },
-            { KEY_S, KEY_DOWN },
-            { KEY_A, KEY_LEFT },
-            { KEY_D, KEY_RIGHT }
-        );
-        // TODO: once move_up, move_down, move_left, move_right and quit are
-        // read from config.input the same way Input's constructor already
-        // reads place_bomb, these two bind() calls can move into Input's
-        // constructor too and disappear from here.
+
     }
 
     void Application::request_exit() noexcept

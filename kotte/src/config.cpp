@@ -11,16 +11,25 @@ namespace kotte
 {
     void from_json(const nlohmann::json& json, KeyBindings& bindings)
     {
+        json.at("move_up").get_to(bindings.move_up);
+        json.at("move_down").get_to(bindings.move_down);
+        json.at("move_left").get_to(bindings.move_left);
+        json.at("move_right").get_to(bindings.move_right);
         json.at("place_bomb").get_to(bindings.place_bomb);
-        // TODO: read move_up, move_down, move_left, move_right and quit the same way.
+        json.at("quit").get_to(bindings.quit);
     }
 
     void to_json(nlohmann::json& json, const KeyBindings& bindings)
     {
         json = nlohmann::json{
+            { "move_up", bindings.move_up },
+            { "move_down", bindings.move_down },
+            { "move_left", bindings.move_left },
+            { "move_right", bindings.move_right },
             { "place_bomb", bindings.place_bomb },
+            { "quit", bindings.quit },
         };
-        // TODO: write move_up, move_down, move_left, move_right and quit the same way.
+      
     }
 
     void from_json(const nlohmann::json& json, Config& config)

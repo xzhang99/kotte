@@ -5,50 +5,6 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
-//tommi's code
-// InputContext {
-// actions[action] = key;
-// }
-
-// InputContext {
-// axes = AxisBinding{positive, negative};
-// }
-
-// InputContext {
-// auto it = actions.find(action);
-// return it != actions.end() &&IsKeDown( (*it).second);
-// }
-
-
-// InputContext {
-// auto it = actions.find(action);
-// return it != actions.end() &&IsKeyPressed( it -> second);
-// }
-
-// InputContext {
-// auto it = axis.find(axis);
-// if it == axes.end
-// return 0.0f;
-// 
-// const auto & b = it ->second;
-// float value = float (IsKeyDown(b.postive)) - b.negative;
-// return value
-// }
-
-// InputContext {
-// auto it = directions.find(direction);
-// if it == directions.end
-// return 0.0f;
-// 
-// const auto & b = it ->second;
-// Vector2 value {
-// .x = float (IsKeyDown(right))-float (IsKeyDown(left)),
-// .y
-// };
-// normalized;
-// return Vector2
-// }
-
 
 namespace kotte
 {
@@ -83,8 +39,13 @@ namespace kotte
     Input::Input(const Config& config)
     {
         bind(Action::place_bomb, { key_from_name(config.input.place_bomb) });
-        // TODO: bind quit and Direction::move from config.input the same way,
-        // once Application stops binding them itself.
+        bind(Action::quit, { key_from_name(config.input.quit) });
+        bind(
+            Direction::move,
+            { key_from_name(config.input.move_up) },
+            { key_from_name(config.input.move_down) },
+            { key_from_name(config.input.move_left) },
+            { key_from_name(config.input.move_right) });
     }
 
     void Input::bind(Action action, std::vector<int> keys)
