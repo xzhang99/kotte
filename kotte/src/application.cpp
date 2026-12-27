@@ -15,21 +15,19 @@ namespace kotte
         int height,
         std::string_view title,
         const Config& config,
+        Level level,
         int target_fps)
         : window_{ width, height, title, target_fps }
-        , input_{ config}
+        , input_{ config }
         , camera_{ window_.size() }
         , random_{ static_cast<std::uint64_t>(config.seed) }
-        , map_{ make_room(
-            static_cast<int>(config.tile_map_width),
-            static_cast<int>(config.tile_map_height),
-            random_) }
+        , map_{ make_tile_map(level) }
         , spatial_grid_{ {
             static_cast<float>(map_.width() * tile_size_),
             static_cast<float>(map_.height() * tile_size_) }, spatial_cell_size_ }
-        , config_{ config }
+            , config_{ config }
+        , current_level_{ std::move(level) }
     {
-        initialize_input();
         populate_entities();
         initialize_enemies();
     }
@@ -84,6 +82,7 @@ namespace kotte
         {
             request_exit();
         }
+        frame_actions_.restart_round = IsKeyPressed(KEY_R);
 
         if (round_state_ != RoundState::playing)
         {
@@ -92,7 +91,6 @@ namespace kotte
 
         frame_actions_.place_bomb = input_.pressed(Action::place_bomb);
         frame_actions_.player_movement_direction = input_.get(Direction::move);
-
     }
 
     void Application::update_gameplay(float delta_time)
@@ -165,12 +163,12 @@ namespace kotte
 
             enemy->explosion_timer = 0.0f;
             enemy->kamikaze_state = KamikazeState::detonating;
-                //only push the event here, not killing the object
-                square_blast_facts_.push_back({
-                    enemy_handle,
-                    enemy->world_position,
-                    kamikaze_blast_radius_tiles_
-                    }); 
+            //only push the event here, not killing the object
+            square_blast_facts_.push_back({
+                enemy_handle,
+                enemy->world_position,
+                kamikaze_blast_radius_tiles_
+                });
         }
     }
 
@@ -343,18 +341,6 @@ namespace kotte
 
     void Application::apply_structural_mutations()
     {
-        if (frame_actions_.select_gameplay_config)
-        {
-            stress_mode_ = false;
-            restart_round();
-            return;
-        }
-        if (frame_actions_.select_stress_config)
-        {
-            stress_mode_ = true;
-            restart_round();
-            return;
-        }
         if (frame_actions_.restart_round)
         {
             restart_round();
@@ -416,14 +402,12 @@ namespace kotte
             try_move_player({ 0.0f, displacement.y });
         }
 
-        const Rectangle player_bounds = entity_world_bounds(player_entity);
+        const Rectangle player_bounds = entity_collision_bounds(player_entity);
         const Vector2 bounds_offset = player_entity.world_position - Vector2{ player_bounds.x, player_bounds.y };
-        const float floor_left = static_cast<float>(tile_size_);
-        const float floor_top = static_cast<float>(tile_size_);
-        const float floor_right = static_cast<float>((map_.width() - 1) * tile_size_);
-        const float floor_bottom = static_cast<float>((map_.height() - 1) * tile_size_);
-        const Vector2 minimum_position{ floor_left + bounds_offset.x, floor_top + bounds_offset.y };
-        const Vector2 maximum_position{ floor_right - bounds_offset.x, floor_bottom };
+        const float map_right = static_cast<float>(map_.width() * tile_size_);
+        const float map_bottom = static_cast<float>(map_.height() * tile_size_);
+        const Vector2 minimum_position{ bounds_offset.x, bounds_offset.y };
+        const Vector2 maximum_position{ map_right - bounds_offset.x, map_bottom };
         player_entity.world_position = Vector2Clamp(player_entity.world_position, minimum_position, maximum_position);
 
         const Rectangle new_world_bounds = entity_world_bounds(player_entity);
@@ -458,7 +442,7 @@ namespace kotte
 
         // Detect possible contacts using the mover's proposed collision bounds.
         if (entity_movement_is_blocked(player_handle_, proposed_position))
-        {   
+        {
             Entity probe = player_entity;
             probe.world_position = proposed_position;
             const Rectangle proposed_bounds = entity_collision_bounds(probe);
@@ -512,7 +496,7 @@ namespace kotte
             const Vector2 step = cardinal_vector(bomb->bomb_state->move_direction) * (bomb_slide_speed_ * delta_time);
             const Vector2 proposed_position = bomb->world_position + step;
 
-            
+
             bool hit_mover = false;
             Entity probe = *bomb;
             probe.world_position = proposed_position;
@@ -521,8 +505,8 @@ namespace kotte
             spatial_grid_.query(proposed_bounds).entity_handles)
             {
                 const Entity* candidate = entities_.try_get(candidate_handle);
-                if (candidate != nullptr 
-                    && (candidate->kind == EntityKind::enemy || candidate ->kind == EntityKind::player)
+                if (candidate != nullptr
+                    && (candidate->kind == EntityKind::enemy || candidate->kind == EntityKind::player)
                     && CheckCollisionRecs(proposed_bounds, entity_collision_bounds(*candidate)))
                 {
                     hit_mover = true;
@@ -530,8 +514,8 @@ namespace kotte
                 }
             }
 
-            
-            if (hit_mover|| entity_movement_is_blocked(bomb_handle, proposed_position))
+
+            if (hit_mover || entity_movement_is_blocked(bomb_handle, proposed_position))
             {
                 bomb->bomb_state->is_moving = false;
                 continue;
@@ -1075,7 +1059,7 @@ namespace kotte
             : (round_state_ == RoundState::won ? GOLD : RED);
         DrawText(
             std::format("state: {} | range:{}/{} | bombs:{}/{} | enemies left: {}",
-                state_text,             
+                state_text,
                 current_blast_range_,
                 max_bomb_blast_range_,
                 active_bomb_handles_.size(),
@@ -1085,16 +1069,8 @@ namespace kotte
 
     void Application::restart_round()
     {
-        const int width = stress_mode_
-            ? stress_room_width_
-            : static_cast<int>(config_.tile_map_width);
-        const int height = stress_mode_
-            ? stress_room_height_
-            : static_cast<int>(config_.tile_map_height);
-
         random_ = Random{ static_cast<std::uint64_t>(config_.seed) };
-        map_ = make_room(width, height, random_);
-
+        map_ = make_tile_map(current_level_);
         entities_ = EntityStore{};
         enemy_handles_.clear();
         active_bomb_handles_.clear();
@@ -1125,81 +1101,62 @@ namespace kotte
 
     void Application::populate_entities()
     {
-        // Match the generation density so initial creation does not repeatedly
-        // relocate slot storage. Handles remain valid even if this estimate grows.
-        entities_.reserve(map_.tile_count() / 4);
+        entities_.reserve(
+            1 + current_level_.crates.size() + current_level_.enemies.size() + current_level_.pickups.size());
 
-        const Entity player_entity{ EntityKind::player,{ tile_size_ * 2.5f, tile_size_ * 2.5f } };
+        const Entity player_entity{
+            EntityKind::player,
+            tile_centre(current_level_.player_spawn.column, current_level_.player_spawn.row)
+        };
         player_handle_ = entities_.create(player_entity);
         spatial_grid_.insert(player_handle_, entity_world_bounds(player_entity));
 
-        const Entity pickup_entity{ EntityKind::pickup, tile_centre(3, 2) };
-        const EntityHandle pickup_handle = entities_.create(pickup_entity);
-        spatial_grid_.insert(pickup_handle, entity_world_bounds(pickup_entity));
-
-        for (int y = 1; y < map_.height() - 1; ++y)
+        for (const GridPosition& crate_pos : current_level_.crates)
         {
-            for (int x = 1; x < map_.width() - 1; ++x)
-            {
-                if ((x == 2 && y == 2) || (x ==3 && y==2)
-                    || map_.at(x, y).type != TileType::floor || !random_.coin_flip(0.25f))
-                {
-                    continue;
-                }
+            const Entity crate_entity{
+                EntityKind::crate,
+                tile_crate_anchor(crate_pos.column, crate_pos.row)
+            };
+            const EntityHandle handle = entities_.create(crate_entity);
+            spatial_grid_.insert(handle, entity_world_bounds(crate_entity));
+        }
 
-                const std::uint8_t kind_roll = random_.next<20, std::uint8_t>();
-                // Week 3's inert bomb markers are no longer needed: every bomb
-                // now enters the world through the explicit lifetime path.
-                const std::uint8_t enemy_threshold = stress_mode_ ? 19 : 16;
-                if (kind_roll >= 15 && kind_roll < enemy_threshold)
-                {
-                    continue;
-                }
-                const EntityKind kind = kind_roll < 15 ? EntityKind::crate : EntityKind::enemy;
-                const Vector2 world_position{
-                    static_cast<float>(x * tile_size_ + tile_size_ / 2),
-                    static_cast<float>(y * tile_size_ + tile_size_ / 2)
-                };
-                const Entity new_entity{ kind, world_position };
-                const EntityHandle handle = entities_.create(new_entity);
-                spatial_grid_.insert(handle, entity_world_bounds(new_entity));
+        for (const PickupSpawn& pickup_spawn : current_level_.pickups)
+        {
+            const Entity pickup_entity{
+                EntityKind::pickup,
+                tile_centre(pickup_spawn.position.column, pickup_spawn.position.row)
+            };
+            const EntityHandle handle = entities_.create(pickup_entity);
+            spatial_grid_.insert(handle, entity_world_bounds(pickup_entity));
+        }
 
-                if (kind == EntityKind::enemy)
-                {
-                    enemy_handles_.push_back(handle);
-                }
-            }
+        for (const EnemySpawn& enemy_spawn : current_level_.enemies)
+        {
+            Entity enemy_entity{
+                EntityKind::enemy,
+                tile_centre(enemy_spawn.position.column, enemy_spawn.position.row)
+            };
+            enemy_entity.enemy_behaviour = enemy_spawn.behaviour;
+            const EntityHandle handle = entities_.create(enemy_entity);
+            spatial_grid_.insert(handle, entity_world_bounds(enemy_entity));
+            enemy_handles_.push_back(handle);
         }
     }
 
     void Application::initialize_enemies()
-    {   
-        std::size_t index = 0;
-        // Finish every world-generation roll before drawing runtime headings.
-        // This preserves the complete Week 4 layout for the reference seed.
+    {
         for (const EntityHandle enemy_handle : enemy_handles_)
         {
             Entity& enemy = entity(enemy_handle);
             enemy.movement_heading = static_cast<CardinalDirection>(
                 random_.next<4, std::uint8_t>());
-            const std::size_t type_slot = index % 3;
-            if (type_slot == 0)
+            if (enemy.enemy_behaviour == EnemyBehaviour::kamikaze)
             {
-                enemy.enemy_behaviour = EnemyBehaviour::patrol;
-            }
-            else if (type_slot == 1)
-            {
-                enemy.enemy_behaviour = EnemyBehaviour::pursue;
-            }
-            else
-            {
-                enemy.enemy_behaviour = EnemyBehaviour::kamikaze;
                 enemy.kamikaze_state = KamikazeState::searching;
             }
-
             enemy.decision_timer = enemy_decision_interval_;
             enemy.explosion_timer = 0.0f;
-            ++index;
         }
     }
 
@@ -1234,7 +1191,7 @@ namespace kotte
         {
         case EntityKind::player: size = { 24.0f, 32.0f }; break;
         case EntityKind::bomb: size = { 22.0f, 22.0f }; break;
-        case EntityKind::crate: size = { 36.0f, 48.0f }; break;
+        case EntityKind::crate: size = { 36.0f, 36.0f }; break;
         case EntityKind::enemy: size = { 28.0f, 30.0f }; break;
         case EntityKind::pickup: size = { 20.0f, 20.0f }; break;
         }
@@ -1269,31 +1226,36 @@ namespace kotte
         Entity proposed_entity = entity(moving_entity_handle);
         proposed_entity.world_position = proposed_position;
 
-        // Room walls are a simple boundary rule in the current map. Test the
-        // complete visual bounds directly before asking the grid about entities.
-        const Rectangle proposed_world_bounds = entity_world_bounds(proposed_entity);
-        const float floor_left = static_cast<float>(tile_size_);
-        const float floor_top = static_cast<float>(tile_size_);
-        const float floor_right = static_cast<float>((map_.width() - 1) * tile_size_);
-        const float floor_bottom = static_cast<float>((map_.height() - 1) * tile_size_);
-        const bool leaves_room = proposed_world_bounds.x < floor_left
-            || proposed_world_bounds.y < floor_top
-            || proposed_world_bounds.x + proposed_world_bounds.width > floor_right
-            || proposed_world_bounds.y + proposed_world_bounds.height > floor_bottom;
-        if (leaves_room)
+
+        const Rectangle proposed_collision_bounds = entity_collision_bounds(proposed_entity);        const float map_width_px = static_cast<float>(map_.width() * tile_size_);
+        const float map_height_px = static_cast<float>(map_.height() * tile_size_);
+        const bool outside_map = proposed_collision_bounds.x < 0.0f
+            || proposed_collision_bounds.y < 0.0f
+            || proposed_collision_bounds.x + proposed_collision_bounds.width > map_width_px
+            || proposed_collision_bounds.y + proposed_collision_bounds.height > map_height_px;
+        if (outside_map)
         {
             ++collision_diagnostics_.boundary_blocks;
             return true;
         }
 
-        const Rectangle proposed_collision_bounds = entity_collision_bounds(proposed_entity);
+        const TileRange touched_tiles = map_.tiles_overlapping(proposed_collision_bounds, tile_size_);
+        for (int row = touched_tiles.first_row; row < touched_tiles.past_last_row; ++row)
+        {
+            for (int column = touched_tiles.first_column; column < touched_tiles.past_last_column; ++column)
+            {
+                if (map_.at(column, row).type == TileType::wall)
+                {
+                    ++collision_diagnostics_.boundary_blocks;
+                    return true;
+                }
+            }
+        }
 
-        // Broad phase: query nearby candidates using the proposed bounds.
         const SpatialQuery spatial_query = spatial_grid_.query(proposed_collision_bounds);
         ++collision_diagnostics_.spatial_queries;
         collision_diagnostics_.cells_visited += spatial_query.cells_visited;
         collision_diagnostics_.candidate_references += spatial_query.candidate_references;
-        // These counters aggregate work across movers, not globally unique entities.
         collision_diagnostics_.unique_candidates += spatial_query.entity_handles.size();
 
         bool blocked = false;
@@ -1439,6 +1401,15 @@ namespace kotte
         };
     }
 
+    Vector2 Application::tile_crate_anchor(int column, int row) noexcept
+    {
+        const float tile_extent = static_cast<float>(tile_size_);
+        return {
+            static_cast<float>(column) * tile_extent + tile_extent / 2.0f,
+            static_cast<float>(row + 1) * tile_extent - 2.0f
+        };
+    }
+
     Color Application::entity_color(EntityKind kind) noexcept
     {
         switch (kind)
@@ -1456,12 +1427,6 @@ namespace kotte
     float Application::entity_roundness(EntityKind kind) noexcept
     {
         return kind == EntityKind::crate ? 0.15f : 0.8f;
-    }
-
-  
-    void Application::initialize_input()
-    {
-
     }
 
     void Application::request_exit() noexcept

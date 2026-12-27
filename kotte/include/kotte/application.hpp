@@ -10,6 +10,7 @@
 #include "kotte/tile_map.hpp"
 #include "kotte/window.hpp"
 #include "kotte/input.hpp"
+#include "kotte/level.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -42,7 +43,9 @@ namespace kotte
             int window_height,
             std::string_view title,
             const Config& config,
+            Level level,
             int target_fps = 0);
+            
 
         Application(const Application&) = delete;
         Application& operator=(const Application&) = delete;
@@ -56,8 +59,6 @@ namespace kotte
             Vector2 player_movement_direction{};
             bool place_bomb = false;
             bool restart_round = false;
-            bool select_gameplay_config = false;
-            bool select_stress_config = false;
         };
 
         struct PlaceBombRequest final
@@ -157,12 +158,9 @@ namespace kotte
         [[nodiscard]] static Vector2 tile_centre(int column, int row) noexcept;
         [[nodiscard]] static Color entity_color(EntityKind kind) noexcept;
         [[nodiscard]] static float entity_roundness(EntityKind kind) noexcept;
+        [[nodiscard]] static Vector2 tile_crate_anchor(int column, int row) noexcept;
         static constexpr int tile_size_ = 40;
-        //pressure test
-        static constexpr int gameplay_room_width_ = 15;
-        static constexpr int gameplay_room_height_ = 11;
-        static constexpr int stress_room_width_ = 200;
-        static constexpr int stress_room_height_ = 120;
+ 
         static constexpr int spatial_cell_tiles_ = 8;
         static constexpr float spatial_cell_size_ = tile_size_ * spatial_cell_tiles_;
         static constexpr float player_speed_ = 240.0f;
@@ -218,15 +216,11 @@ namespace kotte
         std::vector<BlastEffect> blast_effects_;
         CollisionDiagnostics collision_diagnostics_;
         Config config_;
+        Level current_level_;
         EntityHandle player_handle_;
         RoundState round_state_ = RoundState::playing;
         std::uint8_t current_blast_range_ = bomb_blast_range_;
         bool player_hit_this_frame_ = false;
-        bool stress_mode_ = false;
         bool exit_requested_ = false;
-
-  
-        void initialize_input();
-     
     };
 }
